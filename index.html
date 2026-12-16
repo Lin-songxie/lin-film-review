@@ -63,6 +63,17 @@ dialog button{font-size:26px}
 #restore{border:none;background:none}
 #options{display:flex;gap:8px;align-items:center;width:100%;justify-content:flex-end}
 #message{color:#913c32}
+
+#result{max-height:94vh;max-height:94dvh;padding:16px}
+#result img{max-height:48vh;max-height:48dvh;margin:10px auto;-webkit-touch-callout:default}
+.formats,.saves{display:flex;gap:8px}
+.formats{background:#f2eee5;padding:4px;border-radius:10px;gap:4px}
+.formats button,.saves>*{flex:1;font-size:15px;min-height:42px;border-radius:7px}
+.formats [aria-pressed=true]{color:var(--accent);background:white;box-shadow:0 1px 4px #3212;font-weight:bold}
+#share{border:1px solid var(--accent);color:var(--accent)}
+#saveHint{margin:9px 0;color:#575550;line-height:1.5}
+#shareStatus:not(:empty){color:var(--accent);font-size:14px;margin-top:8px}
+#wxTip{font-size:13px;color:#79342b;margin:0 0 12px}
 </style>
 <header>
 <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><g transform="rotate(-12 4 15)" stroke="none"><rect x="3" y="8" width="34" height="8" rx="2" fill="#913c32"/><path d="M8 16l6-8h4l-6 8m8 0 6-8h4l-6 8" fill="#f2eee5"/></g><path d="M3 18H37V32Q37 36 33 36H7Q3 36 3 32Z" fill="#202321" stroke="none"/><path d="M17 22L25 27 17 32Z" fill="white" stroke="none"/></svg>Lin的影评<small>电影评分卡</small></div>
@@ -85,12 +96,23 @@ dialog button{font-size:26px}
 <div class="row"><h2><svg viewBox="0 0 24 24"><path d="M12 2L22 9 18 21H6L2 9ZM12 7L17 11 15 16H9L7 11Z"/></svg>五维评分</h2><span class="action">0–10 分 · 每档 0.5 分</span></div>
 <div id="scores"></div>
 <p class="hint">拖动滑块或直接输入分数，五项各占 20%</p>
+<p id="wxTip" hidden>微信内保存可能失败。建议填写前点右上角「···」，选择「在浏览器打开」。</p>
 <button class="primary"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M3 18l5-5 4 4 5-6 4 5"/></svg>确定生成图片</button>
 </form>
-<section><div class="row"><h2>实时预览</h2><span class="meta">PNG　2000 × 2500 px</span></div>
+<section><div class="row"><h2>实时预览</h2><span class="meta">PNG / JPG　2000 × 2500 px</span></div>
 <canvas width="2000" height="2500" aria-label="电影评分卡预览"></canvas></section>
 </main>
-<dialog id="result"><div class="row"><h2>评分卡已生成</h2><button aria-label="关闭" onclick="this.closest('dialog').close()">×</button></div><img alt="生成的高清评分卡"><p class="hint">手机上也可以长按图片保存</p><a class="primary" download>下载高清 PNG</a></dialog>
+<dialog id="result" aria-labelledby="resultTitle">
+<div class="row"><h2 id="resultTitle">评分卡已生成</h2><button type="button" aria-label="关闭" onclick="this.closest('dialog').close()">×</button></div>
+<img alt="生成的高清评分卡">
+<div class="formats" role="group" aria-label="图片格式">
+<button type="button" data-fmt="png" aria-pressed="true">PNG 原图</button>
+<button type="button" data-fmt="jpg" aria-pressed="false">JPG 高清</button>
+</div>
+<p class="hint" id="saveHint"></p>
+<div class="saves"><button type="button" id="share" hidden>系统分享</button><a class="primary" download>下载 PNG</a></div>
+<div role="status" id="shareStatus"></div>
+</dialog>
 <script>
 const $=s=>document.querySelector(s), form=$('form'),canvas=$('canvas'),c=canvas.getContext('2d'),names=['叙事','视觉','配乐与音效','角色设计','类型完成度']
 const defaults=[8.5,9.5,9,7,8],values=defaults.slice()
@@ -211,15 +233,79 @@ draw()
 }
 form.oninput=update
 form.onreset=()=>setTimeout(()=>{restore();document.querySelectorAll('[type=range]').forEach((el,i)=>{values[i]=defaults[i];el.style.setProperty('--v',defaults[i]*10+'%')});update()},0)
+const modal=$('#result'),preview=$('#result img'),download=$('#result a'),share=$('#share')
+const wechat=/MicroMessenger/i.test(navigator.userAgent)
+$('#wxTip').hidden=!wechat
+const formats=[...document.querySelectorAll('[data-fmt]')]
+let currentFile=null,revision=0,baseName=''
+function renderExport(fmt){
+ const id=++revision
+ const mime=fmt==='jpg'?'image/jpeg':'image/png'
+ const ext=fmt.toUpperCase()
+ formats.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.fmt===fmt)))
+ currentFile=null
+ share.hidden=true
+ download.removeAttribute('href')
+ download.textContent='正在生成…'
+ $('#shareStatus').textContent=''
+ $('#saveHint').textContent='2000 × 2500 像素'
+ preview.removeAttribute('src')
+ preview.hidden=true
+ function fail(){
+  if(id!==revision)return
+  download.textContent='生成失败'
+  $('#shareStatus').textContent='请尝试另一种格式，或关闭后重新生成。'
+ }
+ try{
+  canvas.toBlob(blob=>{
+   if(id!==revision)return
+   if(!blob){fail();return}
+   const reader=new FileReader()
+   reader.onerror=fail
+   reader.onload=()=>{
+    if(id!==revision)return
+    const name=baseName+'.'+fmt
+    preview.src=reader.result
+    preview.hidden=false
+    download.href=reader.result
+    download.download=name
+    download.textContent='下载 '+ext
+    try{
+     if(navigator.share && navigator.canShare){
+      currentFile=new File([blob],name,{type:mime})
+      share.hidden=!navigator.canShare({files:[currentFile]})
+     }
+    }catch{share.hidden=true}
+    const size=blob.size<1048576?Math.ceil(blob.size/1024)+' KB':(blob.size/1048576).toFixed(1)+' MB'
+    $('#saveHint').textContent='2000 × 2500 · '+size+'。'+(wechat?'可长按图片保存。若微信提示失败，点右上角「···」在浏览器打开，需重新填写并选择海报。':'可下载图片或在手机上长按保存。')
+   }
+   reader.readAsDataURL(blob)
+  },mime,0.94)
+ }catch{fail()}
+}
+formats.forEach(b=>b.onclick=()=>renderExport(b.dataset.fmt))
+share.onclick=async()=>{
+ if(!currentFile)return
+ const id=revision
+ try{await navigator.share({files:[currentFile]})}
+ catch(err){
+  if(id===revision && err.name!=='AbortError')$('#shareStatus').textContent='分享未成功，请尝试下载或长按图片。'
+ }
+}
+modal.onclose=()=>{
+ revision++
+ currentFile=null
+ preview.removeAttribute('src')
+ download.removeAttribute('href')
+}
 form.onsubmit=async e=>{
-e.preventDefault();if(submit.disabled)return;await photo.decode();draw()
-canvas.toBlob(blob=>{
-let a=$('dialog a'),img=$('dialog img')
-if(a.href)URL.revokeObjectURL(a.href)
-img.src=a.href=URL.createObjectURL(blob)
-a.download=$('#movie').value.trim().replace(/[\\/:*?"<>|]/g,'_')+'-评分卡.png'
-$('dialog').showModal()
-},'image/png')
+ e.preventDefault()
+ if(submit.disabled||modal.open)return
+ await photo.decode()
+ draw()
+ baseName=$('#movie').value.trim().replace(/[\/:*?"<>|]/g,'_')+'-评分卡'
+ modal.showModal()
+ renderExport(wechat?'jpg':'png')
 }
 photo.decode().then(draw)
 </script>
